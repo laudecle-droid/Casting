@@ -1,10 +1,10 @@
 // Version d'essai : même comportement que la vraie base, mais tout reste
 // dans le navigateur de la personne qui essaie. Rien n'est envoyé.
-import { stock, Erreur, iso, datesPossibles, nbOui, DEFAUTS } from './outils.js';
+import { stock, Erreur, datesPossibles, nbOui, DEFAUTS } from './outils.js';
 
 const vide = () => ({ acces: 'ESSAI', visible: { ...DEFAUTS, ouvert: true }, contenus: [], diapos: null, candidats: [], messages: [], scenario: { texte: '', publie: false }, n: 1 });
-let B = stock.lire('essai') || vide();
-const garder = () => stock.mettre('essai', B);
+let B = stock.lire('essai-2');
+const garder = () => stock.mettre('essai-2', B);
 const norm = (c) => String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const copie = (x) => JSON.parse(JSON.stringify(x));
 const non = (c) => { throw new Erreur(c); };
@@ -12,7 +12,7 @@ const qui = (code) => B.candidats.find((c) => norm(c.code) === norm(code)) || no
 const de = (t) => B.contenus.filter((c) => c.type === t).sort((a, b) => a.ordre - b.ordre);
 const ids = (n) => Array.from({ length: n }, () => '0123456789ABCDEFGHJKMNPQRSTVWXYZ'[Math.floor(Math.random() * 32)]).join('');
 const code = () => `${ids(4)}-${ids(4)}-${ids(4)}`;
-const roles = () => de('role').map(({ fiche, places, type, ordre, ...r }) => r);
+const roles = () => de('role').filter((r) => r.dispo !== 'cache').map(({ fiche, places, alias, type, ordre, ...r }) => r);
 const msg = (candidat, de, texte) => B.messages.push({ id: B.n++, candidat, de, texte, lu: false, le: new Date().toISOString() });
 const membre = (c) => c.statut === 'accepte' && c.engage_le;
 
@@ -37,7 +37,7 @@ export const api = {
       if (!prenom || !nom) non('nom_incomplet');
       if (!['15-17', '18+'].includes(p.age)) non('age');
       if (p.accord !== true) non('accord');
-      p.voeux = p.voeux.filter((v) => de('role').some((r) => r.id === v && r.dispo !== 'attribue')).slice(0, B.visible.maxVoeux);
+      p.voeux = p.voeux.filter((v) => de('role').some((r) => r.id === v && !['attribue', 'cache'].includes(r.dispo))).slice(0, B.visible.maxVoeux);
       if (!p.voeux.length) non('role');
       if (nbOui(p.dispos) < B.visible.minDispos) non('dispos');
       if (B.candidats.some((c) => (c.prenom + ' ' + c.nom).toLowerCase() === (prenom + ' ' + nom).toLowerCase())) non('deja_candidat');
@@ -83,6 +83,7 @@ export const api = {
         if (type === 'diapo') { B.diapos = [...(await diapos()).filter((d) => d.id !== id), x].sort((a, b) => a.ordre - b.ordre); return; }
         B.contenus = [...B.contenus.filter((c) => c.id !== id), x];
       },
+      async lot(l) { for (const x of l) { const { id, type, ordre, ...data } = x; await api.admin.contenu(id, type, ordre, data); } },
       async effacerContenu(id) { B.contenus = B.contenus.filter((c) => c.id !== id); if ((await diapos()).some((d) => d.id === id)) B.diapos = (await diapos()).filter((d) => d.id !== id); },
       candidat(id, p) { Object.assign(B.candidats.find((c) => c.id === id), p); },
       effacerCandidat(id) { B.candidats = B.candidats.filter((c) => c.id !== id); B.messages = B.messages.filter((m) => m.candidat !== id); },
@@ -103,21 +104,29 @@ export const api = {
       scenario(texte, publie) { B.scenario = { texte, publie }; },
     }),
   },
-  vider() { B = vide(); stock.mettre('code', null); stock.mettre('brouillon', null); garder(); },
+  codeActeur: () => B.candidats.find(membre)?.code || null,
+  vider() { B = vide(); for (const k of ['code', 'monCode', 'brouillon']) stock.mettre(k, null); garder(); },
   // Exemples neutres, sans rapport avec le vrai scénario
   exemples() {
     this.vider();
     const R = [['r1', 'Rôle A', 'acteur', 'principal'], ['r2', 'Rôle B', 'acteur', 'secondaire'], ['r3', 'Rôle C', 'acteur', 'figurant'], ['r4', 'Rôle D', 'acteur', 'figurant'], ['r5', 'Son', 'technique', 'secondaire'], ['r6', 'Costumes', 'technique', 'secondaire']];
-    R.forEach(([id, nom, genre, poids], i) => B.contenus.push({ id, type: 'role', ordre: i, nom, genre, poids, dispo: ['disponible', 'reserve', 'attribue'][i % 4] || 'disponible', places: 1, resume: 'Exemple de description courte, visible par tout le monde.', fiche: 'Exemple de fiche détaillée, visible seulement par la personne choisie.' }));
+    R.forEach(([id, nom, genre, poids], i) => B.contenus.push({ id, type: 'role', ordre: i, nom, genre, poids, dispo: ['attribue', 'reserve', 'disponible', 'disponible'][i] || 'disponible', places: 1, resume: 'Exemple de description courte, visible par tous les candidats.', fiche: 'Exemple de fiche détaillée, visible seulement par la personne retenue.',
+      criteres: genre === 'acteur' ? { q1: [['Beaucoup'], ['Un peu', 'Beaucoup'], ['Aucun'], ['Un peu']][i], q2: [['Plus de 5 jours'], ['3 à 5 jours'], ['1 ou 2 jours'], ['1 ou 2 jours']][i] } : {} }));
+    B.visible.questions = [{ id: 'q1', texte: 'Combien de texte veux-tu apprendre ? (exemple)', choix: ['Aucun', 'Un peu', 'Beaucoup'] }, { id: 'q2', texte: 'Combien de jours peux-tu tourner ? (exemple)', choix: ['1 ou 2 jours', '3 à 5 jours', 'Plus de 5 jours'] }];
     [['s1', '1', 'Exemple de scène', 'Un salon', ['r1', 'r2']], ['s2', '2', 'Autre exemple', 'Une rue', ['r1', 'r3']]].forEach(([id, num, titre, lieu, rs], i) => B.contenus.push({ id, type: 'scene', ordre: i, num, titre, lieu, moment: 'jour', roles: rs }));
     const D = datesPossibles(B.visible.fin);
     ['Camille', 'Sacha', 'Noa', 'Charlie'].forEach((prenom, i) => {
       const dispos = Object.fromEntries(D.filter((_, k) => (k * 7 + i * 3) % 5 < 3).map((d, k) => [d, k % 6 === 5 ? 'peutetre' : 'oui']));
       ajouter({ prenom, nom: 'Exemple', classe: '1re B', age: i === 3 ? '18+' : '15-17', voeux: [R[i][0], R[(i + 1) % 6][0]], motivation: 'Exemple de motivation.', dispos });
     });
-    B.contenus.push({ id: 'j1', type: 'jour', ordre: 0, date: D[4], debut: '14:00', fin: '18:00', lieu: 'Un salon', adresse: '', statut: 'propose', scenes: ['s1'], roles: ['r5'] });
+    Object.assign(B.candidats[0], { identite: true, statut: 'accepte', roles: ['r1'], engage_le: new Date().toISOString() });
+    msg(B.candidats[0].id, 'admin', 'Exemple de message : ta candidature est retenue pour le Rôle A.');
+    [[4, 'confirme', 'Un salon', 's1'], [7, 'propose', 'Une rue', 's2']].forEach(([k, statut, lieu, s], i) => B.contenus.push({ id: 'j' + (i + 1), type: 'jour', ordre: i, date: D[k], debut: '14:00', fin: '18:00', lieu, adresse: '', statut, scenes: [s], roles: ['r5'] }));
     [['m1', 'Veste sombre', 'costume', 'role', ['r1'], 'pret'], ['m2', 'Lampe', 'decor', 'equipe', [], 'trouver']].forEach(([id, nom, cat, par, rs, etat], i) => B.contenus.push({ id, type: 'materiel', ordre: i, nom, cat, par, roles: rs, scenes: ['s1'], jours: [], etat, ou: '', cout: 0 }));
     B.scenario = { texte: 'SCÈNE 1 : EXEMPLE\n\nCeci est un texte d’exemple. Ton scénario viendra ici.\n\nSCÈNE 2 : EXEMPLE\n\nEncore un texte d’exemple.', publie: true };
     garder();
   },
 };
+
+// Première ouverture : le site est montré rempli, avec des exemples fictifs
+if (!B) { stock.mettre('vu', null); api.exemples(); }

@@ -73,6 +73,7 @@ export const api = {
     },
     diapos: async () => plat(await table('contenus?type=eq.diapo&order=ordre,id')),
     contenu: (id, type, ordre, data) => table('contenus?on_conflict=id', { methode: 'POST', corps: { id, type, ordre, data }, prefer: 'resolution=merge-duplicates,return=minimal' }),
+    lot: (l) => (l.length ? table('contenus?on_conflict=id', { methode: 'POST', corps: l.map(({ id, type, ordre, ...data }) => ({ id, type, ordre, data })), prefer: 'resolution=merge-duplicates,return=minimal' }) : null),
     effacerContenu: (id) => table('contenus?' + eq(id), { methode: 'DELETE' }),
     candidat: (id, p) => table('candidats?' + eq(id), { methode: 'PATCH', corps: p }),
     effacerCandidat: (id) => table('candidats?' + eq(id), { methode: 'DELETE' }),

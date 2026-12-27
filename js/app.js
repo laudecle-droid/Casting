@@ -1,17 +1,18 @@
 // Le site vu par les participants. L'administration est dans admin.js.
 import { CONFIG } from '../config.js';
 import * as o from './outils.js';
-import { actions, envois, changements, lire, avis, ouvrir, fermer, confirmer, copier, I, marque, plateau, outilsDispos, D } from './ui.js';
+import { actions, envois, changements, lire, avis, ouvrir, fermer, confirmer, copier, I, outilsDispos, D, calendrierMois, legende, ligneReglage, interrupteur } from './ui.js';
+import { decouper } from './scenario.js';
 import qrcode from './qrcode.js';
-import { ouvrirAdmin, dessinerAdmin, fermerAdmin } from './admin.js';
+import { ouvrirAdmin, dessinerAdmin, fermerAdmin, changerMois } from './admin.js';
 
 const { $, esc, para, stock, CATS, ETATS } = o;
 export const { api } = await import(CONFIG.url && CONFIG.cle ? './serveur.js' : './demo.js');
 
-export const S = { acces: stock.lire('acces'), code: stock.lire('code'), pub: null, moi: null, vue: 'accueil', diapos: null, admin: false, panne: null };
+export const S = { acces: stock.lire('acces'), code: stock.lire('code'), pub: null, moi: null, vue: 'accueil', diapos: null, admin: false, panne: null, type: null, tri: {}, ouvert: null, mois: null };
 const reg = () => o.reglagesDe(S.moi?.reglages || S.pub?.reglages);
 const roles = () => S.moi?.roles || S.pub?.roles || [];
-const nomRole = (id) => roles().find((r) => r.id === id)?.nom || 'Rôle retiré';
+const nomRole = (id) => [...roles(), ...(S.moi?.mesRoles || [])].find((r) => r.id === id)?.nom || 'Rôle non publié';
 const nonLus = () => (S.moi?.messages || []).filter((m) => m.de === 'admin' && !m.lu).length;
 
 // ---------- Préférences de l'appareil ----------
@@ -20,7 +21,6 @@ function appliquerPref() {
   const p = pref(), h = document.documentElement;
   h.dataset.theme = p.theme || 'light';
   p.taille ? h.dataset.taille = p.taille : delete h.dataset.taille;
-  p.calme ? h.dataset.calme = '1' : delete h.dataset.calme;
 }
 
 // ---------- Liens : le code de la classe est dans l'adresse, après le # ----------
@@ -62,21 +62,21 @@ const ongletsDispo = () => {
   if (!S.pub && !S.moi) return [];
   const m = S.moi, r = [['accueil', 'Accueil', I.accueil]];
   if (m?.membre) r.push(['role', m.technique ? 'Mon poste' : 'Mon rôle', I.roles], ['calendrier', 'Calendrier', I.calendrier], ...(m.technique ? [['technique', 'Technique', I.technique]] : []), ['scenario', 'Scénario', I.scenario]);
-  else r.push(['roles', 'Rôles', I.roles], ['equipe', 'Technique', I.technique], ['candidature', m ? 'Candidature' : 'Postuler', I.moi]);
+  else r.push(...(m ? [['candidature', 'Candidature', I.moi]] : []), ['calendrier', 'Calendrier', I.calendrier]);
   if (m) r.push(['messages', 'Messages', I.messages]);
   return r;
 };
 function onglets() {
   const n = nonLus();
-  $('#onglets').innerHTML = S.vue === 'presentation' ? '' : ongletsDispo().map(([k, t, i]) => `<button data-a="aller" data-v="${k}" ${S.vue === k ? 'aria-current="page"' : ''}>${i}<span>${t}</span>${k === 'messages' && n ? `<span class="pastille" aria-label="${n} non lus">${n}</span>` : ''}</button>`).join('');
+  $('#onglets').innerHTML = S.vue === 'presentation' ? '' : ongletsDispo().map(([k, t, i]) => `<button data-a="aller" data-v="${k}" ${(['postuler', ...(S.moi ? [] : ['candidature'])].includes(S.vue) ? 'accueil' : S.vue) === k ? 'aria-current="page"' : ''}>${i}<span>${t}</span>${k === 'messages' && n ? `<span class="pastille" aria-label="${n} non lus">${n}</span>` : ''}</button>`).join('');
   try { n ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.(); } catch { /* non géré */ }
 }
 export function aller(v) {
-  S.vue = v; S.admin = false; fermer();
+  S.vue = v; S.admin = false; S.mois = null; fermer();
   try { history.pushState(null, '', '#' + v); } catch { /* cadre fermé */ }
   dessiner(); scrollTo(0, 0); $('#page').focus({ preventScroll: true });
 }
-actions.aller = async (el) => { if (S.admin) { fermerAdmin(); await charger(); } aller(el.dataset.v); };
+actions.aller = async (el) => { if (S.admin) { fermerAdmin(); await charger(); } if (S.vue === 'accueil') S.type = null; aller(el.dataset.v); };
 addEventListener('popstate', () => { if (S.admin) return; lireAdresse(); dessiner(); });
 addEventListener('hashchange', () => { if (/^#c=/.test(location.hash)) { lireAdresse(); recharger(); } });
 
@@ -85,7 +85,7 @@ function entete() {
   document.title = S.pub || S.moi || S.admin ? r.titre : 'Casting du court métrage';
   e.innerHTML = S.vue === 'presentation' && !S.admin ? '' : `<button class="nom" data-a="aller" data-v="accueil">${esc(S.pub || S.moi || S.admin ? r.titre : 'Casting')}</button><button class="rond" data-a="aller" data-v="reglages" aria-label="Réglages">${I.reglages}</button>`;
   const d = $('#essai'); d.hidden = !api.demo;
-  if (api.demo) d.innerHTML = `<div class="rang"><span><b>Version d’essai.</b> Rien n’est envoyé, tout reste sur cet appareil.</span><button data-a="aller" data-v="accueil" aria-pressed="${!S.admin}">Vue participant</button><button data-a="admin" aria-pressed="${S.admin}">Vue administrateur</button><button data-a="exemples">Remplir d’exemples</button><button data-a="vider">Tout vider</button></div>`;
+  if (api.demo) d.innerHTML = `<div class="rang"><span><b>Version d’essai,</b> avec des exemples fictifs.</span><span>Voir le site comme :</span>${[['candidat', 'Candidat'], ['acteur', 'Acteur retenu'], ['admin', 'Réalisateur']].map(([k, t]) => `<button data-a="vueEssai" data-v="${k}" aria-pressed="${(S.admin ? 'admin' : S.code && S.code === api.codeActeur() ? 'acteur' : 'candidat') === k}">${t}</button>`).join('')}<button data-a="exemples">Remettre les exemples</button><button data-a="vider">Tout vider</button></div>`;
 }
 
 export function dessiner() {
@@ -94,16 +94,22 @@ export function dessiner() {
   const p = $('#page');
   if (S.panne) { onglets(); p.innerHTML = `<section class="bande pile"><h1>Le site ne répond pas</h1><p>${esc(o.message(S.panne))}</p><button class="bouton fort" data-a="reessayer">Réessayer</button></section>`; return; }
   if (!S.pub && !S.moi && S.vue !== 'reglages') { onglets(); p.innerHTML = porte(); return; }
-  if (!vues[S.vue] || (['role', 'calendrier', 'scenario', 'technique'].includes(S.vue) && !S.moi?.membre) || (S.vue === 'messages' && !S.moi) || (S.vue === 'technique' && !S.moi.technique)) S.vue = 'accueil';
+  if (!vues[S.vue] || (['role', 'scenario', 'technique'].includes(S.vue) && !S.moi?.membre) || (S.vue === 'messages' && !S.moi) || (S.vue === 'technique' && !S.moi.technique)) S.vue = 'accueil';
   p.innerHTML = vues[S.vue](); onglets(); apres[S.vue]?.();
 }
 actions.reessayer = recharger;
-actions.exemples = async () => { api.exemples(); S.code = S.moi = S.diapos = null; await charger(); avis('Exemples ajoutés.'); if (S.admin) await ouvrirAdmin(); else aller('accueil'); };
+actions.exemples = async () => { api.exemples(); S.code = S.moi = S.diapos = null; await charger(); avis('Les exemples sont en place.'); if (S.admin) await ouvrirAdmin(); else aller('accueil'); };
 actions.vider = async () => { api.vider(); S.code = S.moi = S.diapos = null; await charger(); if (S.admin) await ouvrirAdmin(); else aller('accueil'); };
 actions.admin = () => ouvrirAdmin();
+actions.vueEssai = async (el) => {
+  const v = el.dataset.v; if (v === 'admin') return ouvrirAdmin();
+  const c = v === 'acteur' ? api.codeActeur() : stock.lire('monCode');
+  if (v === 'acteur' && !c) return avis('Aucun acteur n’est encore retenu. Accepte une candidature, ou remets les exemples.');
+  fermerAdmin(); S.code = c; S.moi = null; stock.mettre('code', c); await charger(); aller('accueil');
+};
 
-const porte = () => `<section class="affiche"><div class="dit pile"><h1>Le casting se fait sur invitation</h1><p>Ouvre le lien ou scanne le QR code donné en classe. Si tu as déjà postulé, entre ton code personnel.</p>
-<button class="bouton fort" data-a="retrouver">J’ai un code personnel</button></div>${plateau}</section>`;
+const porte = () => `<section class="bande affiche pile"><h1>Accès sur invitation</h1><p>Ouvre le lien ou scanne le QR code transmis par le réalisateur. Si tu as déjà déposé une candidature, saisis ton code personnel.</p>
+<button class="bouton fort" data-a="retrouver">Saisir mon code personnel</button></section>`;
 
 // ---------- Pages ----------
 const etat = () => {
@@ -112,11 +118,19 @@ const etat = () => {
   return S.moi.membre ? 4 : m.statut === 'accepte' ? 3 : m.statut === 'refuse' ? -1 : 2;
 };
 const etapes = () => {
-  const n = etat();
-  return `<ol class="etapes">${[['Choisis un rôle', 'Regarde les rôles proposés, devant et derrière la caméra.'], ['Envoie ta candidature', 'Ton vrai nom, tes dates disponibles et quelques mots.'], ['Passe le casting', 'En présentiel. La réponse arrive ensuite ici, dans tes messages.'], ['Engage-toi', 'Si tu as le rôle, tu lis et signes les règles de l’équipe.'], ['Prépare le tournage', 'Ton rôle, le scénario et ton calendrier s’ouvrent.']]
-    .map(([t, d], i) => `<li class="${n > 0 && i < n ? 'fait' : i === Math.max(n, 0) ? 'ici' : ''}"><b>${t}</b><span class="doux">${d}</span></li>`).join('')}</ol>`;
+  const n = etat(), ici = { 0: 0, 2: 1, '-1': 2, 3: 3, 4: 4 }[n];
+  return `<ol class="etapes">${[['Candidature', 'Tu choisis un rôle ou un poste technique, puis tu indiques ton identité et tes disponibilités.'], ['Audition', 'Tu passes une audition en présence du réalisateur, qui vérifie aussi ton identité.'], ['Réponse', 'La décision t’est envoyée dans la messagerie du site.'], ['Engagement', 'Si ta candidature est retenue, tu lis et tu signes les règles de l’équipe.'], ['Tournage', 'Tu accèdes au scénario complet, à ta fiche et aux dates de tournage.']]
+    .map(([t, d], i) => `<li class="${n && i < ici ? 'fait' : i === ici ? 'ici' : ''}"><b>${t}</b><span class="doux">${d}</span></li>`).join('')}</ol>`;
 };
-const boutonAccueil = () => ({ 0: reg().ouvert ? ['roles', 'Voir les rôles'] : null, 2: ['candidature', 'Voir ma candidature'], '-1': ['messages', 'Lire la réponse'], 3: ['candidature', 'Signer mon engagement'], 4: ['calendrier', 'Voir mon calendrier'] }[etat()]);
+const boutonAccueil = () => ({ 0: reg().ouvert ? ['postuler', 'Postuler'] : null, 2: ['candidature', 'Consulter ma candidature'], '-1': ['messages', 'Lire la réponse'], 3: ['candidature', 'Signer mon engagement'], 4: ['calendrier', 'Consulter le calendrier'] }[etat()]);
+
+// Texte d'une page de présentation : un tiret en début de ligne fait une liste, « Intitulé : suite » met l'intitulé en valeur
+const prose = (t) => String(t || '').split(/\n{2,}/).map((b) => {
+  const l = b.split('\n');
+  if (!l.every((x) => /^- /.test(x))) return `<p>${para(b)}</p>`;
+  return `<ul class="points">${l.map((x) => { const m = x.slice(2).match(/^(.{1,40}?) : (.+)$/); return `<li>${m ? `<b>${esc(m[1])}</b><span>${esc(m[2].charAt(0).toUpperCase() + m[2].slice(1))}</span>` : `<span>${esc(x.slice(2))}</span>`}</li>`; }).join('')}</ul>`;
+}).join('');
+const pageTexte = (d) => `<div class="${d.image ? 'avecphoto' : ''}"><div class="dit"><h1>${esc(d.nom)}</h1>${d.titre ? `<h2>${esc(d.titre)}</h2>` : ''}${prose(d.texte)}</div>${d.image ? `<figure><img src="${esc(d.image)}" alt="${esc(d.alt || d.nom)}">${d.credit ? `<figcaption>Photo : ${esc(d.credit)}</figcaption>` : ''}</figure>` : ''}</div>`;
 
 const vues = {
   presentation() {
@@ -124,104 +138,140 @@ const vues = {
     return `<section class="projection"><div class="tete"><b>${esc(r.titre)}</b><button class="bouton petit" data-a="finPresentation">Passer</button></div><div class="avance"><i></i></div>
 <div class="bobine" tabindex="0" aria-label="Présentation du projet">
 <div><h1>${esc(r.titre)}</h1><p>${esc(r.accroche)}</p>${r.mention ? `<p class="fait">${esc(r.mention)}</p>` : ''}</div>
-${l.map((d, i) => (d.src ? `<div class="image"><button data-a="agrandir" data-i="${i}" aria-label="Agrandir la diapositive ${i + 1}"><img src="${esc(d.src)}" alt="${esc(d.alt || 'Diapositive ' + (i + 1))}" loading="lazy"></button></div>` : `<div><h1>${esc(d.nom)}</h1>${d.titre ? `<h2>${esc(d.titre)}</h2>` : ''}<p>${para(d.texte)}</p></div>`)).join('')}
-<div><h1>Comment ça se passe</h1>${etapes()}<button class="bouton fort" data-a="finPresentation">Entrer sur le site</button></div></div>
+${l.map((d, i) => (d.src ? `<div class="image"><button data-a="agrandir" data-i="${i}" aria-label="Agrandir la diapositive ${i + 1}"><img src="${esc(d.src)}" alt="${esc(d.alt || 'Diapositive ' + (i + 1))}" loading="lazy"></button></div>` : pageTexte(d))).join('')}
+<div><h1>Comment participer</h1>${etapes()}<button class="bouton fort" data-a="finPresentation">Entrer sur le site</button></div></div>
 <div class="pied"><button class="bouton petit" data-a="diapo" data-s="-1">Précédent</button><span id="compteur" class="doux" aria-live="polite"></span><button class="bouton petit" data-a="diapo" data-s="1">Suivant</button></div></section>`;
   },
   accueil() {
-    const r = reg(), b = boutonAccueil(), m = S.moi?.moi;
-    return `<section class="affiche"><div class="dit pile"><h1>${m ? 'Bonjour ' + esc(m.prenom) : esc(r.titre)}</h1>${!m && r.mention ? `<p class="fait">${esc(r.mention)}</p>` : ''}<p>${m ? { 2: 'Ta candidature est bien arrivée. La réponse viendra ici.', '-1': 'Ta réponse est arrivée dans tes messages.', 3: 'Tu as un rôle ! Il reste à lire et signer les règles de l’équipe.', 4: 'Bienvenue dans l’équipe. Tout ce qu’il te faut est dans les onglets.' }[etat()] : esc(r.accroche)}</p>
-<div class="rang">${b ? `<button class="bouton fort" data-a="aller" data-v="${b[0]}">${b[1]}</button>` : '<p><b>Les candidatures ne sont pas ouvertes pour le moment.</b></p>'}<button class="bouton" data-a="aller" data-v="presentation">La présentation</button></div></div>${plateau}</section>
-<section class="bande"><h2>Comment ça se passe</h2>${etapes()}</section>
-<section class="bande plan pile"><h2>Bon à savoir</h2><div class="grille2"><div><h3>C’est un engagement</h3><p>Quand tu acceptes un rôle, toute l’équipe s’organise autour de tes dates. Ne postule que si tu peux aller au bout.</p></div><div><h3>Tes informations</h3><p>${infosCourtes(r)}</p></div></div>
-<div class="rang"><button class="bouton" data-a="aller" data-v="infos">Les règles de l’équipe</button>${m ? '' : '<button class="bouton" data-a="retrouver">J’ai déjà postulé</button>'}</div></section>`;
+    const r = reg(), b = boutonAccueil(), m = S.moi?.moi, j = S.moi?.membre && S.moi.jours.find((x) => x.date >= o.aujourdhui());
+    return `<section class="bande affiche pile"><h1>${m ? 'Bonjour ' + esc(m.prenom) : esc(r.titre)}</h1>${!m && r.mention ? `<p class="fait">${esc(r.mention)}</p>` : ''}<p>${m ? { 2: 'Ta candidature est enregistrée. La réponse te sera envoyée ici, après l’audition.', '-1': 'Le réalisateur a répondu à ta candidature.', 3: 'Ta candidature est retenue. Il te reste à signer les règles de l’équipe.', 4: j ? `Prochain tournage : ${o.dLong(j.date).toLowerCase()}${j.debut ? ' à ' + j.debut : ''}.` : 'Tu fais partie de l’équipe. Les dates de tournage seront bientôt fixées.' }[etat()] : esc(r.accroche)}</p>
+<div class="rang">${b ? `<button class="bouton fort grand" data-a="aller" data-v="${b[0]}">${b[1]}</button>` : '<p><b>Les candidatures ne sont pas encore ouvertes.</b></p>'}<button class="bouton grand" data-a="aller" data-v="presentation">Voir la présentation</button></div>${m ? '' : '<button class="lien" data-a="retrouver">J’ai déjà déposé une candidature</button>'}</section>
+<section class="bande plan"><h2>Comment participer</h2>${etapes()}</section>
+<section class="bande"><div class="grille2"><div><h2>Un engagement réel</h2><p>Chaque absence bloque le tournage de toute l’équipe. Ne dépose une candidature que si tu peux aller au bout du projet.</p><button class="lien" data-a="aller" data-v="infos">Lire les règles de l’équipe</button></div><div><h2>Tes informations</h2><p>${infosCourtes(r)}</p></div></div></section>`;
   },
-  roles: () => panneau('Les rôles', (g) => g !== 'technique'),
-  equipe: () => panneau('L’équipe technique', (g) => g === 'technique'),
+  postuler() {
+    const r = reg(), n = (g) => roles().filter((x) => (x.genre || 'acteur') === g && x.dispo !== 'attribue').length, dit = (k, un_) => (k ? `${k} ${un_}${k > 1 ? 's' : ''} encore ouvert${k > 1 ? 's' : ''}` : 'Liste à venir');
+    if (S.moi) return `<section class="bande pile"><h1>Candidature déjà déposée</h1><button class="bouton fort" data-a="aller" data-v="candidature">La consulter</button></section>`;
+    if (!r.ouvert) return ferme();
+    if (!S.type) return `<section class="bande pile"><h1>Postuler</h1><p>Quel type de candidature veux-tu déposer ?</p><div class="grille2 portes"><button data-a="type" data-v="acteur"><b>Un rôle</b><span>Jouer à l’écran : rôle principal, rôle secondaire ou figurant.</span><small>${dit(n('acteur'), 'rôle')}</small></button><button data-a="type" data-v="technique"><b>Un poste technique</b><span>Travailler sur le tournage : image, son, lumière, costumes, maquillage ou décor.</span><small>${dit(n('technique'), 'poste')}</small></button></div></section>`;
+    return choixRoles(r);
+  },
   candidature() {
     if (S.moi) return dossier();
     const r = reg(), b = brouillon();
-    if (!r.ouvert) return `<section class="bande pile"><h1>Candidatures fermées</h1><p>Il n’est pas possible de postuler pour le moment.</p><button class="bouton" data-a="retrouver">J’ai déjà postulé</button></section>`;
-    if (!b.voeux.length) return `<section class="bande pile"><h1>Postuler</h1><p>Commence par choisir un rôle.</p><div class="rang"><button class="bouton fort" data-a="aller" data-v="roles">Voir les rôles</button><button class="bouton" data-a="retrouver">J’ai déjà postulé</button></div></section>`;
-    return `<section class="bande"><form data-f="postuler" class="pile" style="max-width:760px" novalidate><h1>Ta candidature</h1>
-<h2>Tes choix</h2><ul class="liste">${b.voeux.map((v, i) => `<li><div class="rang entre"><span><b>${i ? `Choix ${i + 1}` : 'Choix 1, ton préféré'} :</b> ${esc(nomRole(v))}</span><span class="rang">${i ? `<button type="button" class="lien" data-a="monter" data-i="${i}">Mettre avant</button>` : ''}<button type="button" class="lien" data-a="choisir" data-id="${esc(v)}">Retirer</button></span></div></li>`).join('')}</ul>
-<button type="button" class="lien" data-a="aller" data-v="roles">Modifier mes choix</button>
-<h2>Toi</h2><p>Pas de pseudonyme : ton identité est vérifiée au casting.</p>
+    if (!r.ouvert) return ferme();
+    if (!b.voeux.length) return vues.postuler();
+    return `<section class="bande"><form data-f="postuler" class="pile" style="max-width:760px" novalidate><h1>Ma candidature</h1>
+<h2>Mes choix, par ordre de préférence</h2><ul class="liste">${b.voeux.map((v, i) => `<li><div class="rang entre"><span><b>${i + 1}.</b> ${esc(nomRole(v))}</span><span class="rang">${i ? `<button type="button" class="lien" data-a="monter" data-i="${i}">Monter</button>` : ''}<button type="button" class="lien" data-a="choisir" data-id="${esc(v)}">Retirer</button></span></div></li>`).join('')}</ul>
+<button type="button" class="lien" data-a="aller" data-v="postuler">Ajouter ou modifier un choix</button>
+<h2>Identité</h2><p>Indique ton vrai prénom et ton vrai nom : ils sont vérifiés à l’audition.</p>
 <div class="duo"><label>Prénom<input id="prenom" name="prenom" autocomplete="given-name" maxlength="60" value="${esc(b.prenom)}" data-c="brouillon"></label><label>Nom<input id="nom" name="nom" autocomplete="family-name" maxlength="60" value="${esc(b.nom)}" data-c="brouillon"></label><label>Classe<input id="classe" name="classe" maxlength="40" value="${esc(b.classe)}" data-c="brouillon"></label></div>
-<fieldset><legend>Ton âge</legend><div class="puces">${[['-15', 'Moins de 15 ans'], ['15-17', '15 à 17 ans'], ['18+', '18 ans ou plus']].map(([v, t]) => `<label><input type="radio" name="age" value="${v}" ${b.age === v ? 'checked' : ''} data-c="brouillon" data-quand="change">${t}</label>`).join('')}</div></fieldset>
-<p id="jeune" class="encart vif" ${b.age === '-15' ? '' : 'hidden'}>Avant 15 ans, un parent doit donner son accord avant toute inscription en ligne. N’envoie rien ici et parles-en directement à ${esc(r.responsable)}.</p>
-<label>Pourquoi ce rôle ? <small>(facultatif)</small><textarea id="motivation" name="motivation" maxlength="1500" data-c="brouillon">${esc(b.motivation)}</textarea></label>
-<h2>Tes disponibilités</h2><p>Les tournages ont lieu le mercredi, le samedi et le dimanche, jusqu’au ${o.dJM(r.fin)}. Plus ton rôle est important, plus il faudra de dates.</p>${outilsDispos(b.dispos, r)}
-<h2>Les règles</h2><ul>${r.regles.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
-<label class="coche"><input type="checkbox" id="accord" name="accord"><span>J’ai lu ces règles. Si j’obtiens un rôle, je m’engage à aller au bout.</span></label>
+<fieldset><legend>Âge</legend><div class="puces">${[['-15', 'Moins de 15 ans'], ['15-17', '15 à 17 ans'], ['18+', '18 ans ou plus']].map(([v, t]) => `<label><input type="radio" name="age" value="${v}" ${b.age === v ? 'checked' : ''} data-c="brouillon" data-quand="change">${t}</label>`).join('')}</div></fieldset>
+<p id="jeune" class="encart vif" ${b.age === '-15' ? '' : 'hidden'}>Avant 15 ans, un parent doit donner son accord avant toute inscription en ligne. N’envoie rien ici et parles-en directement au réalisateur.</p>
+<label>Motivation <small>(facultatif)</small><textarea id="motivation" name="motivation" maxlength="1500" data-c="brouillon">${esc(b.motivation)}</textarea></label>
+<h2>Disponibilités</h2><p>Les tournages auront lieu les mercredis, samedis et dimanches, jusqu’au ${o.dJM(r.fin)}. Un rôle principal demande plus de dates qu’une figuration.</p>${outilsDispos(b.dispos, r)}
+<h2>Règles de l’équipe</h2><ul>${r.regles.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+<label class="coche"><input type="checkbox" id="accord" name="accord"><span>J’ai lu et j’accepte ces règles. Si ma candidature est retenue, je m’engage à aller au bout du projet.</span></label>
 <p class="doux">${infosCourtes(r)}</p><button class="bouton fort">Envoyer ma candidature</button></form></section>`;
   },
   messages() {
     const l = S.moi.messages;
-    return `<section class="bande" style="max-width:900px"><h1>Messages</h1><p class="doux">Cette conversation est entre toi et ${esc(reg().responsable)}.</p>${l.length ? fil(l, 'candidat') : `<div class="vide"><p>Aucun message pour l’instant. La réponse du casting arrivera ici.</p></div><br>`}
+    return `<section class="bande" style="max-width:900px"><h1>Messages</h1><p class="doux">Conversation privée avec le réalisateur.</p>${l.length ? fil(l, 'candidat') : `<div class="vide"><p>Aucun message. La réponse à ta candidature arrivera ici.</p></div><br>`}
 <form data-f="ecrire" class="pile"><label>Ton message<textarea id="texte" name="texte" maxlength="2000" required></textarea></label><button class="bouton fort">Envoyer</button></form></section>`;
   },
   role() {
     const m = S.moi, mat = m.materiel.filter((x) => x.par === 'role' && (x.roles || []).some((r) => m.moi.roles.includes(r)));
-    return `<section class="bande pile">${m.mesRoles.map((r) => `<h1>${esc(r.nom)}</h1><p><span class="etiq fort">${o.GENRES[r.genre] || ''}</span> <span class="etiq">${o.POIDS[r.poids] || ''}</span></p><p>${para(r.resume)}</p>${r.fiche ? `<h2>La fiche</h2><p>${para(r.fiche)}</p>` : ''}`).join('') || '<h1>Ton rôle</h1><p>Ton rôle sera précisé bientôt.</p>'}</section>
-<section class="bande plan"><div class="grille2"><div><h2>${m.technique ? 'Les scènes' : 'Tes scènes'}</h2>${m.scenes.length ? `<ul class="liste">${m.scenes.map((s) => `<li><b>Scène ${esc(s.num)}</b> : ${esc(s.titre)}<br><small>${esc([s.lieu, s.moment].filter(Boolean).join(', '))}</small> <span class="etiq ${s.etat === 'faite' ? 'ok' : ''}">${o.TOURNAGE[s.etat] || 'À tourner'}</span></li>`).join('')}</ul>` : '<p>Le découpage arrivera avec le scénario.</p>'}</div>
-<div><h2>À apporter</h2>${mat.length ? `<ul class="liste">${mat.map((x) => `<li>${esc(x.nom)}</li>`).join('')}</ul>` : '<p>Rien à prévoir pour l’instant.</p>'}<h2>Autorisation à l’image</h2><p>${m.moi.autorisation ? '<span class="etiq ok">Reçue</span>' : `${esc(reg().responsable)} te donnera une feuille à faire signer avant le premier jour de tournage.`}</p></div></div></section>`;
+    return `<section class="bande pile">${m.mesRoles.map((r) => `<h1>${esc(r.nom)}</h1><p><span class="etiq fort">${o.GENRES[r.genre] || ''}</span> <span class="etiq">${o.POIDS[r.poids] || ''}</span></p><p>${para(r.resume)}</p>${r.fiche ? `<h2>La fiche</h2><p>${para(r.fiche)}</p>` : ''}`).join('') || '<h1>Mon rôle</h1><p>Il sera précisé prochainement.</p>'}</section>
+<section class="bande plan"><div class="grille2"><div><h2>${m.technique ? 'Scènes du film' : 'Mes scènes'}</h2>${m.scenes.length ? `<ul class="liste">${m.scenes.map((s) => `<li><b>${esc(o.nomScene(s))}</b><br><small>${esc(o.ouScene(s))}</small> <span class="etiq ${s.etat === 'faite' ? 'ok' : ''}">${o.TOURNAGE[s.etat] || 'À tourner'}</span></li>`).join('')}</ul>` : '<p>Le découpage sera publié avec le scénario.</p>'}</div>
+<div><h2>À apporter</h2>${mat.length ? `<ul class="liste">${mat.map((x) => `<li>${esc(x.nom)}</li>`).join('')}</ul>` : '<p>Rien à prévoir pour l’instant.</p>'}<h2>Autorisation à l’image</h2><p>${m.moi.autorisation ? '<span class="etiq ok">Reçue</span>' : 'Le réalisateur te remettra un document à faire signer avant le premier jour de tournage.'}</p></div></div></section>`;
   },
   calendrier() {
+    if (!S.moi?.membre) return calendrierCandidat();
     const m = S.moi, t = o.aujourdhui(), a = m.jours.filter((j) => j.date >= t), p = m.jours.filter((j) => j.date < t);
     const ligne = (j) => { const rep = m.moi.presences[j.id], mat = o.materielDuJour(j, m.scenes, m.materiel).filter((x) => x.par === 'role'), sc = m.scenes.filter((s) => (j.scenes || []).includes(s.id));
-      return `<li><div class="rang entre"><div class="corps"><h3>${o.dLong(j.date)}</h3><p>${esc([j.debut, j.fin].filter(Boolean).join(' à '))}${j.lieu ? ', ' + esc(j.lieu) : ''}${j.adresse ? `<br>${esc(j.adresse)}` : ''}</p><span class="etiq ${j.statut === 'confirme' ? 'ok' : ''}">${j.statut === 'confirme' ? 'Confirmé' : 'Date proposée'}</span>
-${sc.length ? `<p>Scènes : ${sc.map((s) => esc(s.num + ' ' + s.titre)).join(', ')}</p>` : ''}${mat.length ? `<p><b>À apporter :</b> ${mat.map((x) => esc(x.nom)).join(', ')}</p>` : ''}${j.info ? `<p>${para(j.info)}</p>` : ''}</div>
-${j.date >= t ? `<div class="puces" role="group" aria-label="Ta présence">${[['oui', 'Je serai là'], ['non', 'Impossible']].map(([v, x]) => `<button data-a="presence" data-id="${esc(j.id)}" data-v="${v}" aria-pressed="${rep === v}">${x}</button>`).join('')}</div>` : ''}</div></li>`; };
-    return `<section class="bande pile"><div class="rang entre"><h1>Mon calendrier</h1>${a.length ? '<button class="bouton petit" data-a="agenda">Ajouter à mon agenda</button>' : ''}</div>
-${a.length ? `<ul class="liste">${a.map(ligne).join('')}</ul>` : `<div class="vide">${marque}<h2>Aucun jour de tournage prévu</h2><p>Les dates apparaîtront ici dès qu’elles seront fixées.</p></div>`}${p.length ? `<details><summary>Jours passés (${p.length})</summary><ul class="liste">${p.map(ligne).join('')}</ul></details>` : ''}</section>
-<section class="bande plan pile"><h2>Mes disponibilités</h2><p>Un changement ? Mets-les à jour tout de suite, le planning en dépend.</p><button class="bouton" data-a="modifierDispos">Modifier mes dates</button></section>`;
+      return `<li id="jour-${esc(j.date)}"><div class="rang entre"><div class="corps"><h3>${o.dLong(j.date)}</h3><p>${esc([j.debut, j.fin].filter(Boolean).join(' à '))}${j.lieu ? ', ' + esc(j.lieu) : ''}${j.adresse ? `<br>${esc(j.adresse)}` : ''}</p><span class="etiq ${j.statut === 'confirme' ? 'ok' : ''}">${j.statut === 'confirme' ? 'Confirmé' : 'Date proposée'}</span>
+${sc.length ? `<p>Scènes : ${sc.map((s) => esc([s.num, s.titre].filter(Boolean).join(' '))).join(', ')}</p>` : ''}${mat.length ? `<p><b>À apporter :</b> ${mat.map((x) => esc(x.nom)).join(', ')}</p>` : ''}${j.info ? `<p>${para(j.info)}</p>` : ''}</div>
+${j.date >= t ? `<div class="puces" role="group" aria-label="Ta présence">${[['oui', 'Présence confirmée'], ['non', 'Indisponible']].map(([v, x]) => `<button data-a="presence" data-id="${esc(j.id)}" data-v="${v}" aria-pressed="${rep === v}">${x}</button>`).join('')}</div>` : ''}</div></li>`; };
+    return `<section class="bande pile"><div class="rang entre"><h1>Calendrier de tournage</h1>${a.length ? '<button class="bouton petit" data-a="agenda">Ajouter à mon agenda</button>' : ''}</div>
+${cal(Object.fromEntries(m.jours.map((j) => [j.date, { type: j.statut === 'confirme' ? 'tournage' : 'propose', texte: [j.debut, j.lieu].filter(Boolean).join(' ') || 'Tournage', action: 'voirJour' }])), m.jours.at(-1)?.date)}${legende([['tournage', 'Tournage confirmé'], ['propose', 'Date proposée']])}
+${a.length ? `<h2>Prochains jours</h2><ul class="liste">${a.map(ligne).join('')}</ul>` : '<p>Aucune date n’est encore fixée.</p>'}${p.length ? `<details><summary>Jours passés (${p.length})</summary><ul class="liste">${p.map(ligne).join('')}</ul></details>` : ''}</section>
+<section class="bande plan pile"><h2>Mes disponibilités</h2><p>Signale tout changement sans attendre : les dates de tournage en dépendent.</p><button class="bouton" data-a="modifierDispos">Modifier mes dates</button></section>`;
   },
   technique() {
     const m = S.moi, t = o.aujourdhui(), l = m.jours.filter((j) => j.date >= t);
-    return `<section class="bande pile"><h1>Technique</h1>${l.length ? l.map((j) => `<h2>${o.dLong(j.date)}</h2><p class="doux">${esc([j.lieu, j.debut].filter(Boolean).join(', '))}</p>${listeMat(o.materielDuJour(j, m.scenes, m.materiel))}`).join('') : `<div class="vide">${marque}<h2>Rien à préparer pour l’instant</h2><p>Costumes, accessoires et matériel apparaîtront ici, jour par jour.</p></div>`}</section>`;
+    return `<section class="bande pile"><h1>Technique</h1>${l.length ? l.map((j) => `<h2>${o.dLong(j.date)}</h2><p class="doux">${esc([j.lieu, j.debut].filter(Boolean).join(', '))}</p>${listeMat(o.materielDuJour(j, m.scenes, m.materiel))}`).join('') : `<div class="vide"><h2>Rien à préparer pour l’instant</h2><p>Costumes, accessoires et matériel apparaîtront ici, jour par jour.</p></div>`}</section>`;
   },
-  scenario: () => `<section class="bande pile"><h1>Le scénario</h1><p class="doux">Ton nom est inscrit sur chaque page. Ne le copie pas et ne le partage pas : c’est dans les règles que tu as signées.</p><div id="texteScenario"><p class="attente">Chargement…</p></div></section>`,
-  infos: () => `<section class="bande pile" style="max-width:900px"><h1>Les règles de l’équipe</h1>${texteInfos()}</section>`,
+  scenario: () => `<section class="bande pile"><h1>Le scénario</h1><p class="doux">Document confidentiel, marqué à ton nom. Toute copie ou diffusion est interdite.</p>${S.moi.scenarioPret && !S.moi.technique && S.moi.scenes.length ? `<div class="puces" role="group" aria-label="Affichage">${[['', 'Scénario complet'], ['1', 'Mes scènes seulement']].map(([k, t]) => `<button data-a="mesScenes" data-v="${k}" aria-pressed="${(S.mesScenes || '') === k}">${t}</button>`).join('')}</div>` : ''}<div id="texteScenario"><p class="attente">Chargement…</p></div></section>`,
+  infos: () => `<section class="bande pile" style="max-width:900px"><h1>Règles de l’équipe</h1>${texteInfos()}</section>`,
   reglages() {
-    const p = pref(), choix = (n, v, l) => `<div class="puces">${l.map(([k, t]) => `<button data-a="pref" data-n="${n}" data-v="${k}" aria-pressed="${(v || '') === k}">${t}</button>`).join('')}</div>`, install = matchMedia('(display-mode: standalone)').matches;
-    return `<section class="bande pile"><h1>Réglages</h1><div class="grille2"><div class="pile"><h2>Affichage</h2>${choix('theme', p.theme, [['', 'Clair'], ['dark', 'Sombre']])}${choix('taille', p.taille, [['', 'Texte normal'], ['grand', 'Texte plus grand']])}${choix('calme', p.calme, [['', 'Animations'], ['1', 'Sans animation']])}</div>
-<div class="pile"><h2>Notifications</h2><p>Une alerte s’affiche à chaque nouveau message tant que le site est ouvert, même en arrière-plan. Pense à passer de temps en temps.</p>${choix('notif', p.notif, [['', 'Désactivées'], ['1', 'Activées']])}</div>
-${S.acces ? `<div class="pile"><h2>Partager le site</h2>${api.demo ? '<p>Le QR code sera actif quand le site sera en ligne.</p>' : dessinQR(lienPartage(S.acces))}<div class="rang"><button class="bouton" data-a="copierLien">Copier le lien</button>${navigator.share ? '<button class="bouton" data-a="partager">Partager</button>' : ''}</div></div>` : ''}
-${install ? '' : `<div class="pile"><h2>Ajouter à l’écran d’accueil</h2>${invite ? '<button class="bouton fort" data-a="installer">Installer</button>' : '<p><b>iPhone :</b> dans Safari, touche Partager, puis « Sur l’écran d’accueil ».</p><p><b>Android :</b> dans Chrome, ouvre le menu, puis « Ajouter à l’écran d’accueil ».</p>'}</div>`}
-<div class="pile"><h2>Mon espace</h2>${S.code ? `<p>Ton code personnel ouvre ton espace sur un autre appareil. Ne le donne à personne.</p><button class="bouton" data-a="voirCode">Voir mon code</button><div class="rang"><button class="lien" data-a="quitter">Me déconnecter de cet appareil</button><button class="lien" data-a="retirer">Retirer ma candidature</button></div>` : '<button class="bouton" data-a="retrouver">Entrer mon code personnel</button>'}</div>
-<div class="pile"><h2>Le reste</h2><div class="rang"><button class="lien" data-a="aller" data-v="infos">Les règles de l’équipe</button>${S.pub ? '<button class="lien" data-a="aller" data-v="presentation">Revoir la présentation</button>' : ''}<button class="lien" data-a="admin">Espace administrateur</button></div></div></div></section>`;
+    const p = pref(), L = ligneReglage, bt = (a, t, x = '') => `<button class="bouton petit" data-a="${a}" ${x}>${t}</button>`, install = matchMedia('(display-mode: standalone)').matches;
+    const choix = (n, v, l, nom) => `<select data-c="pref" data-quand="change" name="${n}" aria-label="${nom}">${l.map(([k, t]) => `<option value="${k}" ${(v || '') === k ? 'selected' : ''}>${t}</option>`).join('')}</select>`;
+    return `<section class="bande pile etroit"><h1>Réglages</h1>
+<h2>Affichage</h2><ul class="reglages">${L('Apparence', 'Fond blanc ou fond sombre.', choix('theme', p.theme, [['', 'Claire'], ['dark', 'Sombre']], 'Apparence'))}${L('Taille du texte', 'Agrandit tous les textes du site.', choix('taille', p.taille, [['', 'Normale'], ['grand', 'Grande']], 'Taille du texte'))}</ul>
+<h2>Notifications</h2><ul class="reglages">${L('Nouveau message', 'Affiche une alerte quand le réalisateur t’écrit. Le site doit rester ouvert, même en arrière-plan.', interrupteur('Nouveau message', p.notif, `data-a="pref" data-n="notif" data-v="${p.notif ? '' : '1'}"`))}</ul>
+<h2>Mon accès</h2><ul class="reglages">${S.code ? L('Code personnel', 'Il ouvre ton espace sur un autre appareil. Garde-le secret.', bt('voirCode', 'Afficher')) + L('Déconnexion', 'Ferme ton espace sur cet appareil. Ta candidature est conservée.', bt('quitter', 'Me déconnecter')) + L('Retirer ma candidature', 'Efface définitivement tes informations.', bt('retirer', 'Retirer')) : L('Déjà une candidature ?', 'Saisis ton code personnel pour retrouver ton espace.', bt('retrouver', 'Saisir mon code'))}</ul>
+<h2>Le site</h2><ul class="reglages">${S.acces ? L('Partager le site', 'QR code et lien à transmettre à un camarade.', bt('ouvrirPartage', 'Partager')) : ''}${install ? '' : L('Ajouter à l’écran d’accueil', 'Le site s’ouvre alors comme une application.', bt('installer', invite ? 'Installer' : 'Voir comment'))}${S.pub ? L('Présentation du projet', 'Revoir les pages affichées à l’arrivée.', bt('aller', 'Revoir', 'data-v="presentation"')) : ''}${L('Règles de l’équipe', 'Les engagements demandés à chaque participant.', bt('aller', 'Lire', 'data-v="infos"'))}${L('Espace réalisateur', 'Accès protégé par un mot de passe.', bt('admin', 'Ouvrir'))}</ul></section>`;
   },
 };
+
+const ferme = () => `<section class="bande pile"><h1>Candidatures fermées</h1><p>Les candidatures ne sont pas ouvertes actuellement.</p><button class="bouton" data-a="retrouver">J’ai déjà déposé une candidature</button></section>`;
+
+// ---------- Calendrier ----------
+function cal(marques, dernier) {
+  const min = o.aujourdhui().slice(0, 7), fin = [reg().fin, dernier || ''].sort().at(-1).slice(0, 7), max = fin < min ? min : fin;
+  const premier = Object.keys(marques).sort().find((d) => d >= o.aujourdhui());
+  S.mois ||= (premier || min).slice(0, 7);
+  return calendrierMois(S.mois, marques, { min, max });
+}
+actions.mois = (el) => { if (S.admin) return changerMois(+el.dataset.n); S.mois = o.moisVoisin(S.mois, +el.dataset.n); dessiner(); $(`[data-a=mois][data-n="${el.dataset.n}"]`)?.focus({ preventScroll: true }); };
+actions.voirJour = (el) => $('#jour-' + el.dataset.d)?.scrollIntoView({ block: 'center' });
+function calendrierCandidat() {
+  const r = reg(), d = S.moi ? S.moi.moi.dispos : brouillon().dispos, M = {};
+  for (const x of o.datesPossibles(r.fin)) M[x] = d[x] ? { type: d[x], texte: d[x] === 'oui' ? 'Disponible' : 'À confirmer' } : { type: 'possible' };
+  return `<section class="bande pile"><h1>Calendrier</h1><p>Les tournages auront lieu les mercredis, samedis et dimanches, jusqu’au ${o.dJM(r.fin)}. Les dates exactes s’affichent ici une fois ta candidature retenue et ton engagement signé.</p>${cal(M)}${legende([['possible', 'Jour de tournage possible'], ['oui', 'Tu es disponible'], ['peutetre', 'À confirmer']])}
+${S.moi ? '<button class="bouton" data-a="modifierDispos">Modifier mes disponibilités</button>' : ''}</section>`;
+}
 
 export const listeMat = (l) => (l.length ? `<ul class="liste">${l.map((x) => `<li class="rang entre"><span class="corps">${esc(x.nom)}<br><small>${esc([CATS[x.cat], x.par === 'role' ? 'apporté par : ' + (x.roles || []).map(nomRole).join(', ') : 'à fournir par l’équipe', x.ou].filter(Boolean).join(' · '))}</small></span><span class="etiq ${x.etat === 'pret' ? 'ok' : 'non'}">${ETATS[x.etat] || ETATS.trouver}</span></li>`).join('')}</ul>` : '<p>Rien de noté pour ce jour.</p>');
 export const fil = (l, moi) => `<ul class="fil">${l.map((m) => `<li class="${m.de === moi ? 'moi' : ''}">${para(m.texte)}<small>${o.quand(m.le)}</small></li>`).join('')}</ul>`;
 
-function panneau(titre, garde) {
-  const l = roles().filter((x) => garde(x.genre || 'acteur')), r = reg(), peut = !S.moi && r.ouvert, v = brouillon().voeux;
-  if (!l.length) return `<section class="bande pile"><h1>${titre}</h1><div class="vide">${marque}<h2>La liste arrive bientôt</h2><p>Rien n’est encore publié. Reviens un peu plus tard.</p>${api.demo ? '<button class="bouton" data-a="exemples">Essayer avec des exemples</button>' : ''}</div></section>`;
-  return `<section class="bande pile"><h1>${titre}</h1><p>« Réservé » veut dire que quelqu’un est pressenti : tu peux encore postuler.</p>
-${Object.entries(o.GENRES).map(([g, t]) => { const x = l.filter((y) => (y.genre || 'acteur') === g); return x.length ? `${g === 'technique' ? '' : `<h2>${t}</h2>`}<ul class="liste">${x.map((y) => { const ch = v.indexOf(y.id), d = y.dispo || 'disponible';
-    return `<li><div class="rang entre"><div class="corps"><h3>${esc(y.nom)}</h3><p>${para(y.resume)}</p>${y.profil ? `<p class="doux">Profil recherché : ${esc(y.profil)}</p>` : ''}<span class="etiq ${{ disponible: 'ok', attribue: 'non' }[d] || ''}">${o.DISPO[d]}</span> ${g === 'technique' ? '' : `<span class="etiq">${o.POIDS[y.poids] || 'Rôle'}</span>`}</div>${peut && d !== 'attribue' ? `<button class="bouton ${ch >= 0 ? 'fort' : ''}" data-a="choisir" data-id="${esc(y.id)}" aria-pressed="${ch >= 0}">${ch >= 0 ? `Choix ${ch + 1}` : 'Choisir'}</button>` : ''}</div></li>`; }).join('')}</ul>` : ''; }).join('')}
-${peut ? `<div class="encart rang entre"><span>${v.length ? `<b>Ton classement :</b> ${v.map((x, i) => `${i + 1}. ${esc(nomRole(x))}`).join(', ')}` : `Choisis ce que tu veux le plus en premier. Tu peux classer jusqu’à ${r.maxVoeux} choix, rôles et technique mélangés, ou n’en mettre qu’un.`}</span><button class="bouton fort" data-a="aller" data-v="candidature" ${v.length ? '' : 'disabled'}>Continuer</button></div>` : ''}</section>`;
+// ---------- Choix des rôles : questions, puis liste à déplier ----------
+const questions = () => [{ id: 'poids', texte: 'Quelle place veux-tu occuper à l’écran ?', choix: Object.entries(o.POIDS) }, ...(reg().questions || []).map((q) => ({ ...q, choix: q.choix.map((c) => [c, c]) }))];
+// Un critère laissé vide sur la fiche du rôle n'écarte pas le rôle
+const convient = (r, q, v) => (q === 'poids' ? (r.poids || 'principal') === v : !r.criteres?.[q]?.length || r.criteres[q].includes(v));
+function choixRoles(r) {
+  const tech = S.type === 'technique', l = roles().filter((x) => (x.genre || 'acteur') === S.type), v = brouillon().voeux;
+  const rep = tech ? [] : questions().filter((q) => S.tri[q.id]), note = (x) => rep.filter((q) => convient(x, q.id, S.tri[q.id])).length;
+  const tri = l.map((x) => [x, note(x)]).sort((a, b) => b[1] - a[1]), oui = tri.filter(([, n]) => n === rep.length).map(([x]) => x), non = tri.filter(([, n]) => n < rep.length).map(([x]) => x);
+  const bloc = (x) => { const i = v.indexOf(x.id), d = x.dispo || 'disponible';
+    return `<li><details name="roles" data-role="${esc(x.id)}" ${S.ouvert === x.id ? 'open' : ''}><summary><span class="corps"><b>${esc(x.nom)}</b>${tech ? '' : `<small>${o.POIDS[x.poids] || ''}</small>`}</span>${i >= 0 ? `<span class="etiq fort">Choix ${i + 1}</span>` : ''}<span class="etiq ${{ disponible: 'ok', attribue: 'non' }[d] || ''}">${o.DISPO[d]}</span></summary><div class="pile"><p>${para(x.resume) || 'Description à venir.'}</p>${x.profil ? `<p class="doux">Profil recherché : ${esc(x.profil)}</p>` : ''}${d === 'reserve' ? '<p class="doux">Une personne est pressentie, mais les candidatures restent ouvertes.</p>' : ''}${d === 'attribue' ? '<p class="doux">Les candidatures sont closes.</p>' : `<button class="bouton ${i >= 0 ? '' : 'fort'}" data-a="choisir" data-id="${esc(x.id)}">${i >= 0 ? 'Retirer de mes choix' : tech ? 'Choisir ce poste' : 'Choisir ce rôle'}</button>`}</div></details></li>`; };
+  const liste = (a) => `<ul class="liste deplier">${a.map(bloc).join('')}</ul>`;
+  return `<section class="bande pile"><h1>${tech ? 'Postes techniques' : 'Rôles'}</h1><div class="puces" role="group" aria-label="Type de candidature">${[['acteur', 'Rôles'], ['technique', 'Postes techniques']].map(([k, t]) => `<button data-a="type" data-v="${k}" aria-pressed="${S.type === k}">${t}</button>`).join('')}</div>
+${!l.length ? '<div class="vide"><h2>Liste à venir</h2><p>Elle sera publiée quand le scénario sera terminé.</p></div>' : `${tech ? '' : `<div class="encart"><h2>Quel rôle te correspond ?</h2><div class="duo">${questions().map((q) => `<label>${esc(q.texte)}<select data-c="tri" data-quand="change" name="${esc(q.id)}"><option value="">Sans préférence</option>${q.choix.map(([k, t]) => `<option value="${esc(k)}" ${S.tri[q.id] === k ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select></label>`).join('')}</div></div>`}
+<p>Ouvre ${tech ? 'un poste' : 'un rôle'} pour lire sa description. Tu peux faire un seul choix, ou en classer jusqu’à ${r.maxVoeux}.</p>
+${rep.length ? `<h2>Correspond à tes réponses</h2>${oui.length ? liste(oui) : '<p>Aucun rôle ne correspond à toutes tes réponses.</p>'}${non.length ? `<h2>Autres rôles</h2>${liste(non)}` : ''}` : liste(l)}`}
+</section>${v.length ? `<div class="panier"><div class="rang entre"><span><b>Mes choix :</b> ${v.map((x, i) => `${i + 1}. ${esc(nomRole(x))}`).join(', ')}</span><button class="bouton fort" data-a="aller" data-v="candidature">Remplir le formulaire</button></div></div>` : ''}`;
 }
+actions.type = (el) => { S.type = el.dataset.v; dessiner(); scrollTo(0, 0); };
+changements.tri = (el) => { S.tri[el.name] = el.value; const n = el.name; dessiner(); $(`select[name="${CSS.escape(n)}"]`)?.focus({ preventScroll: true }); };
+document.addEventListener('toggle', (e) => { const id = e.target.dataset?.role; if (id) { if (e.target.open) S.ouvert = id; else if (S.ouvert === id) S.ouvert = null; } }, true);
 function dossier() {
   const { moi: m } = S.moi, r = reg();
   const tete = `<section class="bande pile"><h1>Ma candidature</h1>`;
-  if (m.statut === 'accepte' && !m.engage) return `${tete}<div class="encart vif pile"><h2>Tu as le rôle : ${m.roles.map((x) => esc(nomRole(x))).join(', ')}</h2><p>Avant d’ouvrir le scénario et le calendrier, lis les règles et signe avec ton nom.</p><ul>${r.regles.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
-<form data-f="engager" class="pile"><label>Écris ton prénom et ton nom pour signer<input id="signature" name="nom" autocomplete="off" placeholder="${esc(m.prenom + ' ' + m.nom)}" required></label><label class="coche"><input type="checkbox" id="promis" name="promis" required><span>Je m’engage à suivre ces règles et à venir aux tournages.</span></label><button class="bouton fort">Je m’engage</button></form><p class="doux">Tu hésites ? Écris d’abord un message, avant de signer.</p></div></section>`;
-  return `${tete}<div class="grille2"><div class="pile"><p><span class="etiq ${m.statut === 'accepte' ? 'ok' : m.statut === 'refuse' ? 'non' : 'fort'}">${o.STATUTS[m.statut]}</span></p><dl><dt>Nom</dt><dd>${esc(m.prenom + ' ' + m.nom)}</dd><dt>Classe</dt><dd>${esc(m.classe) || 'Non précisée'}</dd><dt>Tes choix</dt><dd>${m.voeux.map((x) => esc(nomRole(x))).join(', ')}</dd><dt>Dates sûres</dt><dd>${o.nbOui(m.dispos)}</dd><dt>Envoyée</dt><dd>${o.quand(m.le)}</dd></dl><button class="bouton" data-a="modifierDispos">Modifier mes dates</button></div>
-<div class="encart pile"><h2>Au casting</h2><p>Montre ce numéro à ${esc(r.responsable)} : il vérifie que cette candidature est bien la tienne.</p><p class="code">${esc(m.controle)}</p></div></div></section>`;
+  if (m.statut === 'accepte' && !m.engage) return `${tete}<div class="encart vif pile"><h2>Candidature retenue : ${m.roles.map((x) => esc(nomRole(x))).join(', ')}</h2><p>Lis les règles, puis signe avec ton prénom et ton nom. Le scénario et le calendrier de tournage s’ouvrent ensuite.</p><ul>${r.regles.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>
+<form data-f="engager" class="pile"><label>Signature : prénom et nom<input id="signature" name="nom" autocomplete="off" placeholder="${esc(m.prenom + ' ' + m.nom)}" required></label><label class="coche"><input type="checkbox" id="promis" name="promis" required><span>Je m’engage à respecter ces règles et à participer à tous les tournages prévus.</span></label><button class="bouton fort">Je m’engage</button></form><p class="doux">En cas de doute, écris au réalisateur avant de signer.</p></div></section>`;
+  return `${tete}<div class="grille2"><div class="pile"><p><span class="etiq ${m.statut === 'accepte' ? 'ok' : m.statut === 'refuse' ? 'non' : 'fort'}">${o.STATUTS[m.statut]}</span></p><dl><dt>Nom</dt><dd>${esc(m.prenom + ' ' + m.nom)}</dd><dt>Classe</dt><dd>${esc(m.classe) || 'Non précisée'}</dd><dt>Choix</dt><dd>${m.voeux.map((x) => esc(nomRole(x))).join(', ')}</dd><dt>Dates confirmées</dt><dd>${o.nbOui(m.dispos)}</dd><dt>Envoyée</dt><dd>${o.quand(m.le)}</dd></dl><button class="bouton" data-a="modifierDispos">Modifier mes disponibilités</button></div>
+<div class="encart pile"><h2>À l’audition</h2><p>Présente ce numéro au réalisateur : il confirme que cette candidature est bien la tienne.</p><p class="code">${esc(m.controle)}</p></div></div></section>`;
 }
 
-const mention = (r) => `© ${r.auteur || r.responsable}, 2026. Reproduction interdite.`;
+const mention = (r) => `© ${r.auteur || 'Le réalisateur'}, 2026. Reproduction interdite.`;
 // La loi oblige à dire, là où on les demande, à quoi servent les données : c'est le minimum
-const infosCourtes = (r) => `Seul ${esc(r.responsable)} lit ta candidature, pour organiser le film. Tout est effacé au plus tard le ${o.dJM(r.effacement)} ${r.effacement.slice(0, 4)}, et tu peux la retirer toi-même dans les réglages.`;
+const infosCourtes = (r) => `Seul le réalisateur consulte ta candidature, uniquement pour organiser le film. Tes données sont effacées au plus tard le ${o.dJM(r.effacement)} ${r.effacement.slice(0, 4)}, et tu peux la retirer toi-même dans les réglages.`;
 const texteInfos = () => `<ul>${reg().regles.map((x) => `<li>${esc(x)}</li>`).join('')}</ul><h2>Tes informations</h2><p>${infosCourtes(reg())}</p>`;
 
 export const papier = (m, r, rs) => {
   const min = m.age !== '18+', l = '<div class="ligne"></div>', nom = esc(m.prenom + ' ' + m.nom);
-  return `<article class="papier pile"><h1>Autorisation d’utiliser l’image et la voix</h1><p><b>Film :</b> ${esc(r.titre)}, court métrage bénévole et sans but commercial.<br><b>Responsable du projet :</b> ${esc(r.auteur || r.responsable)}${r.etablissement ? ', ' + esc(r.etablissement) : ''}<br><b>Personne filmée :</b> ${nom}${m.classe ? ', ' + esc(m.classe) : ''}${rs ? `<br><b>Rôle :</b> ${esc(rs)}` : ''}</p>
+  return `<article class="papier pile"><h1>Autorisation d’utiliser l’image et la voix</h1><p><b>Film :</b> ${esc(r.titre)}, court métrage bénévole et sans but commercial.<br><b>Responsable du projet :</b> ${esc(r.auteur || '______________________________')}${r.etablissement ? ', ' + esc(r.etablissement) : ''}<br><b>Personne filmée :</b> ${nom}${m.classe ? ', ' + esc(m.classe) : ''}${rs ? `<br><b>Rôle :</b> ${esc(rs)}` : ''}</p>
 ${min ? `<p>Nous, titulaires de l’autorité parentale, autorisons gratuitement que ${nom} soit filmé·e et enregistré·e pour ce court métrage, et que son image et sa voix soient montées et montrées :</p>` : '<p>J’autorise gratuitement que je sois filmé·e et enregistré·e pour ce court métrage, et que mon image et ma voix soient montées et montrées :</p>'}
 <p>☐ en classe et dans l’établissement<br>☐ dans des concours et festivals scolaires ou de courts métrages<br>☐ sur internet, à l’adresse suivante : ______________________________</p>
 <p>Nous avons été informés que le film parle du racisme, qu’il s’inspire d’une affaire réelle, et qu’il contient des scènes jouées de violence et d’insultes racistes.</p>
@@ -240,15 +290,17 @@ const apres = {
   messages() { const n = nonLus(); $('.fil')?.lastElementChild?.scrollIntoView({ block: 'nearest' }); if (n) api.lu(S.code).then(() => { S.moi.messages.forEach((m) => { m.lu = true; }); onglets(); }, () => {}); },
   async scenario() {
     const z = $('#texteScenario');
-    if (!S.moi.scenarioPret) { z.innerHTML = `<div class="vide">${marque}<h2>Pas encore en ligne</h2><p>Tu pourras le lire ici dès qu’il sera publié.</p></div>`; return; }
+    if (!S.moi.scenarioPret) { z.innerHTML = `<div class="vide"><h2>Pas encore publié</h2><p>Tu pourras le lire ici dès qu’il sera publié.</p></div>`; return; }
     try {
-      const t = await api.scenario(S.code), m = S.moi.moi; if (!z.isConnected) return;
+      const tout = await api.scenario(S.code), m = S.moi.moi; if (!z.isConnected) return;
+      const nums = S.moi.scenes.map((s) => String(s.num).toLowerCase()), t = S.mesScenes ? decouper(tout).filter((s) => nums.includes(s.num)).map((s) => [s.titre, ...s.lignes].join('\n')).join('\n') || 'Aucune de tes scènes n’est encore dans le texte publié.' : tout;
       const nom = esc(`${m.prenom} ${m.nom}`), f = `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="170"><text x="10" y="120" transform="rotate(-24 150 85)" font-family="sans-serif" font-size="19" font-weight="700" fill="#8d7f76">${nom}</text><text x="10" y="142" transform="rotate(-24 150 85)" font-family="sans-serif" font-size="13" fill="#8d7f76">${o.aujourdhui()} · reproduction interdite</text></svg>`;
       z.innerHTML = `<div class="scenario">${t.split(/\n/).map((l) => (/^\s*(sc[eè]ne\s+\d|partie\s+\w)/i.test(l) ? `<h3>${esc(l)}</h3>` : `<p>${esc(l)}</p>`)).join('')}<p><small>${esc(mention(reg()))}</small></p><div class="filigrane"></div></div>`;
       $('.filigrane').style.backgroundImage = `url("data:image/svg+xml,${encodeURIComponent(f)}")`;
     } catch (e) { z.innerHTML = `<p>${esc(o.message(e))}</p>`; }
   },
 };
+actions.mesScenes = (el) => { S.mesScenes = el.dataset.v; dessiner(); };
 for (const t of ['copy', 'cut', 'contextmenu', 'dragstart', 'selectstart']) document.addEventListener(t, (e) => { const n = e.target.nodeType === 1 ? e.target : e.target.parentElement; if (n?.closest?.('.scenario')) e.preventDefault(); });
 
 // ---------- Candidature : le brouillon reste sur l'appareil ----------
@@ -258,28 +310,28 @@ const garderBrouillon = () => stock.mettre('brouillon', br);
 changements.brouillon = (el) => { brouillon()[el.name] = el.value; garderBrouillon(); if (el.name === 'age') $('#jeune').hidden = el.value !== '-15'; };
 actions.choisir = (el) => {
   const b = brouillon(), id = el.dataset.id, max = +reg().maxVoeux;
-  if (b.voeux.includes(id)) b.voeux = b.voeux.filter((x) => x !== id); else if (b.voeux.length >= max) return avis(`Tu peux choisir ${max} rôles au maximum.`); else b.voeux.push(id);
+  if (b.voeux.includes(id)) b.voeux = b.voeux.filter((x) => x !== id); else if (b.voeux.length >= max) return avis(`${max} choix au maximum. Retires-en un pour en ajouter un autre.`); else b.voeux.push(id);
   garderBrouillon(); dessiner();
 };
 actions.monter = (el) => { const v = brouillon().voeux, i = +el.dataset.i; [v[i - 1], v[i]] = [v[i], v[i - 1]]; garderBrouillon(); dessiner(); };
 envois.postuler = async (f) => {
   const b = brouillon(), l = lire(f), r = reg();
   const faute = !l.prenom || !l.nom ? ['nom_incomplet', l.prenom ? '#nom' : '#prenom'] : l.age === '-15' ? ['', '#jeune'] : !l.age ? ['age', '[name=age]'] : o.nbOui(b.dispos) < r.minDispos ? ['dispos', '#compte'] : !l.accord ? ['accord', '#accord'] : null;
-  if (faute) { avis(faute[0] ? o.ERREURS[faute[0]] : 'Avant 15 ans, passe directement par ' + r.responsable + '.'); const e = $(faute[1]); e.scrollIntoView({ block: 'center' }); e.focus?.({ preventScroll: true }); return; }
+  if (faute) { avis(faute[0] ? o.ERREURS[faute[0]] : 'Avant 15 ans, adresse-toi directement au réalisateur.'); const e = $(faute[1]); e.scrollIntoView({ block: 'center' }); e.focus?.({ preventScroll: true }); return; }
   S.code = await api.postuler(S.acces, { ...l, voeux: b.voeux, dispos: b.dispos });
-  stock.mettre('code', S.code); br = null; stock.mettre('brouillon', null);
-  await charger(); aller('candidature'); montrerCode('Candidature envoyée', 'Garde ce code : il ouvre ton espace si tu changes de téléphone.');
+  stock.mettre('code', S.code); if (api.demo) stock.mettre('monCode', S.code); br = null; stock.mettre('brouillon', null);
+  await charger(); aller('candidature'); montrerCode('Candidature envoyée', 'Conserve ce code : il ouvre ton espace sur un autre appareil.');
 };
-const montrerCode = (t, d) => ouvrir(t, `<p>${esc(d)} C’est comme un mot de passe, ne le donne à personne.</p><p class="code">${esc(S.code)}</p><div class="rang"><button class="bouton fort" data-a="copierCode">Copier le code</button><button class="bouton" data-a="fermer">C’est noté</button></div>`);
+const montrerCode = (t, d) => ouvrir(t, `<p>${esc(d)} Il fonctionne comme un mot de passe : ne le transmets à personne.</p><p class="code">${esc(S.code)}</p><div class="rang"><button class="bouton fort" data-a="copierCode">Copier le code</button><button class="bouton" data-a="fermer">Fermer</button></div>`);
 actions.voirCode = () => montrerCode('Ton code personnel', 'Il ouvre ton espace sur un autre appareil.');
 actions.copierCode = () => copier(S.code);
-actions.retrouver = () => ouvrir('Retrouver mon espace', '<form data-f="retrouver" class="pile"><label>Ton code personnel<input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" required></label><button class="bouton fort">Ouvrir mon espace</button></form><p class="doux">Code perdu ? Demande-en un nouveau de vive voix.</p>');
+actions.retrouver = () => ouvrir('Retrouver mon espace', '<form data-f="retrouver" class="pile"><label>Ton code personnel<input id="code" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX" required></label><button class="bouton fort">Ouvrir mon espace</button></form><p class="doux">Code perdu : demande-en un nouveau au réalisateur, en personne.</p>');
 envois.retrouver = async (f) => { const { code } = lire(f); S.moi = await api.espace(code); S.code = code; stock.mettre('code', code); stock.mettre('vu', 1); await charger(); aller('accueil'); };
 actions.quitter = () => confirmer('Te déconnecter ?', 'Il faudra ton code personnel pour revenir. Vérifie que tu l’as noté.', 'Me déconnecter', () => { S.code = S.moi = null; stock.mettre('code', null); aller('accueil'); });
-actions.retirer = () => confirmer('Retirer ta candidature ?', S.moi?.membre ? 'Tu fais partie de l’équipe et des scènes dépendent de toi. Parles-en d’abord de vive voix. Si tu continues, toutes tes données sont effacées tout de suite et définitivement.' : 'Ta candidature, tes dates et tes messages sont effacés tout de suite et définitivement.', 'Tout effacer', async () => { await api.retirer(S.code); S.code = S.moi = null; stock.mettre('code', null); await charger(); aller('accueil'); avis('Ta candidature est effacée.'); });
+actions.retirer = () => confirmer('Retirer ta candidature ?', S.moi?.membre ? 'Tu fais partie de l’équipe et des scènes dépendent de ta présence. Parles-en d’abord au réalisateur. Si tu continues, toutes tes données sont effacées immédiatement et définitivement.' : 'Ta candidature, tes dates et tes messages sont effacés immédiatement et définitivement.', 'Tout effacer', async () => { await api.retirer(S.code); S.code = S.moi = null; stock.mettre('code', null); await charger(); aller('accueil'); avis('Ta candidature est effacée.'); });
 envois.engager = async (f) => { const l = lire(f); if (!l.promis) return avis('Coche la case pour t’engager.'); await api.engager(S.code, l.nom); await charger(); aller('role'); avis('Bienvenue dans l’équipe.'); };
 envois.ecrire = async (f) => { const { texte } = lire(f); if (!texte) return; await api.ecrire(S.code, texte); await charger(); dessiner(); };
-actions.presence = async (el) => { await api.presence(S.code, el.dataset.id, el.dataset.v); await charger(); dessiner(); avis(el.dataset.v === 'oui' ? 'Présence confirmée.' : 'C’est noté. Explique pourquoi par message.'); };
+actions.presence = async (el) => { await api.presence(S.code, el.dataset.id, el.dataset.v); await charger(); dessiner(); avis(el.dataset.v === 'oui' ? 'Présence confirmée.' : 'Indisponibilité enregistrée. Précise le motif par message.'); };
 actions.modifierDispos = () => { const v = { ...S.moi.moi.dispos }; Object.assign(D, { v, r: reg(), apres: null }); ouvrir('Mes disponibilités', outilsDispos(v, reg()) + '<button class="bouton fort" data-a="garderDispos">Enregistrer</button>'); };
 actions.garderDispos = async () => { await api.dispos(S.code, D.v); fermer(); await charger(); dessiner(); avis('Tes dates sont à jour.'); };
 actions.agenda = () => { if (api.demo) return avis('L’export vers l’agenda marchera une fois le site en ligne.'); o.telecharger('tournage.ics', o.ics(S.moi.jours.filter((j) => j.date >= o.aujourdhui()), reg().titre), 'text/calendar'); };
@@ -295,7 +347,11 @@ document.addEventListener('keydown', (e) => { if (S.vue !== 'presentation' || S.
 // ---------- Réglages ----------
 let invite = null;
 addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); invite = e; });
-actions.installer = async () => { invite?.prompt(); await invite?.userChoice; invite = null; dessiner(); };
+actions.ouvrirPartage = () => ouvrir('Partager le site', `${api.demo ? '<p>Le QR code et le lien seront actifs quand le site sera en ligne.</p>' : ''}${dessinQR(lienPartage(S.acces))}<div class="rang"><button class="bouton fort" data-a="copierLien">Copier le lien</button>${navigator.share ? '<button class="bouton" data-a="partager">Envoyer</button>' : ''}</div>`);
+actions.installer = async () => {
+  if (!invite) return ouvrir('Ajouter à l’écran d’accueil', '<h3>iPhone</h3><p>Dans Safari, touche Partager, puis « Sur l’écran d’accueil ».</p><h3>Android</h3><p>Dans Chrome, ouvre le menu, puis « Ajouter à l’écran d’accueil ».</p>');
+  invite.prompt(); await invite?.userChoice; invite = null; dessiner(); };
+changements.pref = (el) => { const p = pref(); p[el.name] = el.value; stock.mettre('pref', p); appliquerPref(); };
 actions.pref = async (el) => {
   const p = pref(), { n, v } = el.dataset;
   if (n === 'notif' && v) { if (!window.Notification) return avis('Cet appareil ne gère pas les notifications ici. Sur iPhone, ajoute d’abord le site à l’écran d’accueil.'); if (await Notification.requestPermission() !== 'granted') return avis('Les notifications sont bloquées dans les réglages de ton navigateur.'); }

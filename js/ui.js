@@ -1,5 +1,5 @@
 // Interface commune : actions, boîtes de dialogue, avis, dessins.
-import { $, $$, esc, message, datesPossibles, dJM, dMois, nbOui, jourDe, iso } from './outils.js';
+import { $, esc, message, datesPossibles, dJM, dMois, dLong, nbOui, jourDe, iso, aujourdhui, semaines } from './outils.js';
 
 export const actions = {};      // data-a="nom"  : clic
 export const envois = {};       // data-f="nom"  : formulaire
@@ -62,19 +62,24 @@ export const I = {
   calendrier: trace('<path d="M3 6h18v15H3zM3 11h18M8 3v5M16 3v5"/>'), scenario: trace('<path d="M4 3h11l5 5v13H4zM8 12h8M8 16h8"/>'),
   reglages: trace('<path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/>'), technique: trace('<path d="M3 9h18v11H3zM3 9l2-5h14l2 5M8 4L7 9M14 4l-1 5"/>'),
 };
-export const marque = '<svg viewBox="0 0 100 74" aria-hidden="true"><path d="M14 14h72v9H14zM45.5 23h9v40h-9z" fill="none" stroke="var(--terre)" stroke-width="1.5"/></svg>';
 
-// Le plateau vide, au trait : un projecteur éclaire la marque au sol qui attend son acteur
-const T = (x, y, e, r, plein) => `<g transform="translate(${x} ${y}) scale(${e} ${e * .5}) rotate(${r})"><path d="M-60-8h120V8H8v66H-8V8h-52z" fill="${plein ? 'var(--terre)' : 'var(--fond)'}" stroke="${plein ? 'none' : 'var(--doux)'}" stroke-width="1.6" vector-effect="non-scaling-stroke"/></g>`;
-export const plateau = `<svg viewBox="0 0 560 440" role="img" aria-label="Un plateau de tournage vide : un projecteur éclaire une marque au sol qui attend son acteur."><g fill="none" stroke="var(--encre)" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round">
-<path d="M389 113L112 338A168 46 0 00437 338L431 141z" fill="var(--terre)" fill-opacity=".07" stroke="none"/><ellipse cx="274" cy="338" rx="166" ry="46" fill="var(--terre)" fill-opacity=".1" stroke="none"/>
-<path d="M20 262h520" stroke="var(--trait)"/>
-<path d="M460 118v236M460 236l-44 128M460 236l46 128" /><circle cx="460" cy="236" r="4" fill="var(--fond)"/>
-<path d="M404 66l62-22 26 52-61 45z" fill="var(--fond)"/><path d="M389 113l15-47 27 75z" fill="var(--fond)"/><path d="M389 113l42 28" stroke="var(--terre)"/><path d="M404 66l-24-12 58-26 28 16" fill="var(--fond)"/><path d="M431 141l4 22 52-38 5-29" fill="var(--fond)"/><path d="M430 74l40 6M437 88l40 5" stroke="var(--doux)"/></g>
-${T(274, 326, 1, 0, 1)}${T(92, 296, .42, -16)}${T(70, 396, .66, -18)}${T(488, 398, .6, 14)}</svg>`;
+// ---------- Calendrier d'un mois ----------
+// marques : { '2027-01-06': { type: 'tournage' | 'propose' | 'oui' | 'peutetre' | 'possible', texte, action, id } }
+export function calendrierMois(mois, marques, { min, max, vide } = {}) {
+  const t = aujourdhui(), jours = ['Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi', 'Dimanche'];
+  const cellule = (d) => {
+    if (!d) return '<td></td>';
+    const m = marques[d], n = `<b>${+d.slice(8)}</b>${m?.texte ? `<span>${esc(m.texte)}</span>` : ''}`, act = m?.action || (d >= t && vide);
+    const cl = [m?.type, d === t && 'jourmeme', d < t && 'passe'].filter(Boolean).join(' ');
+    return `<td class="${cl}">${act ? `<button data-a="${act}" data-d="${d}" ${m?.id ? `data-id="${esc(m.id)}"` : ''} aria-label="${esc(dLong(d) + (m?.texte ? ' : ' + m.texte : ''))}">${n}</button>` : `<div>${n}</div>`}</td>`;
+  };
+  return `<div class="mois"><div class="rang entre"><button class="bouton petit" data-a="mois" data-n="-1" ${min && mois <= min ? 'disabled' : ''}>Précédent</button><h2 aria-live="polite">${dMois(mois + '-01')}</h2><button class="bouton petit" data-a="mois" data-n="1" ${max && mois >= max ? 'disabled' : ''}>Suivant</button></div>
+<table><thead><tr>${jours.map((j) => `<th scope="col" abbr="${j}"><span class="long">${j}</span><span class="bref" aria-hidden="true">${j[0]}</span></th>`).join('')}</tr></thead><tbody>${semaines(mois).map((s) => `<tr>${s.map(cellule).join('')}</tr>`).join('')}</tbody></table></div>`;
+}
+export const legende = (l) => `<ul class="legende">${l.map(([k, t]) => `<li><i class="${k}"></i>${t}</li>`).join('')}</ul>`;
 
 // ---------- Grille des disponibilités : mercredi, samedi, dimanche ----------
-const NOMV = { oui: 'disponible', peutetre: 'peut-être', '': 'pas disponible' };
+const NOMV = { oui: 'disponible', peutetre: 'à confirmer', '': 'indisponible' };
 export function grille(valeurs, r, lecture) {
   const D = datesPossibles(r.fin), sem = new Map();
   for (const d of D) { const x = jourDe(d); x.setDate(x.getDate() - ((x.getDay() + 6) % 7)); const k = iso(x); if (!sem.has(k)) sem.set(k, {}); sem.get(k)[jourDe(d).getDay()] = d; }
@@ -82,12 +87,12 @@ export function grille(valeurs, r, lecture) {
   const lignes = [...sem.values()].map((s) => {
     const m = dMois(s[3] || s[6] || s[0]), t = m !== mois ? `<tr class="mois"><th colspan="3">${m}</th></tr>` : ''; mois = m;
     return t + '<tr>' + [3, 6, 0].map((j) => { const d = s[j]; if (!d) return '<td></td>'; const v = valeurs[d] || '';
-      return `<td><button type="button" ${lecture ? 'disabled' : 'data-a="dispo"'} data-d="${d}" data-v="${v}" aria-label="${dJM(d)} : ${NOMV[v]}">${dJM(d)}<span>${v === 'oui' ? 'oui' : v ? 'peut-être' : '–'}</span></button></td>`; }).join('') + '</tr>';
+      return `<td><button type="button" ${lecture ? 'disabled' : 'data-a="dispo"'} data-d="${d}" data-v="${v}" aria-label="${dJM(d)} : ${NOMV[v]}">${dJM(d)}<span>${v === 'oui' ? 'disponible' : v ? 'à confirmer' : '–'}</span></button></td>`; }).join('') + '</tr>';
   }).join('');
   return `<table class="dispos"><thead><tr><th>Mercredi</th><th>Samedi</th><th>Dimanche</th></tr></thead><tbody>${lignes}</tbody></table>`;
 }
-export const compte = (v, r) => { const n = nbOui(v), m = +r.minDispos; return `<p><b>${n} date${n > 1 ? 's' : ''} sûre${n > 1 ? 's' : ''}</b>${m ? `, ${m} au minimum` : ''}</p><div class="jauge ${n >= m ? 'plein' : ''}"><i style="width:${m ? Math.min(100, (n / m) * 100) : 100}%"></i></div>`; };
-export const outilsDispos = (v, r) => `<p>Touche une date une fois si tu es disponible, deux fois pour « peut-être ».</p><div class="puces">${[[3, 'Tous les mercredis'], [6, 'Tous les samedis'], [0, 'Tous les dimanches'], [-1, 'Tout effacer']].map(([j, t]) => `<button type="button" data-a="dispoTout" data-j="${j}">${t}</button>`).join('')}</div>
+export const compte = (v, r) => { const n = nbOui(v), m = +r.minDispos; return `<p><b>${n} date${n > 1 ? 's' : ''} confirmée${n > 1 ? 's' : ''}</b>${m ? `, minimum demandé : ${m}` : ''}</p><div class="jauge ${n >= m ? 'plein' : ''}"><i style="width:${m ? Math.min(100, (n / m) * 100) : 100}%"></i></div>`; };
+export const outilsDispos = (v, r) => `<p>Un appui sur une date : disponible. Deux appuis : à confirmer. Trois appuis : indisponible.</p><div class="puces">${[[3, 'Tous les mercredis'], [6, 'Tous les samedis'], [0, 'Tous les dimanches'], [-1, 'Tout effacer']].map(([j, t]) => `<button type="button" data-a="dispoTout" data-j="${j}">${t}</button>`).join('')}</div>
 <div id="grille">${grille(v, r)}</div><div id="compte">${compte(v, r)}</div>`;
 // Les pages qui affichent la grille renseignent ici où ranger les choix
 export const D = { v: {}, r: {}, apres: null };
@@ -95,4 +100,7 @@ const redessiner = (d) => { $('#grille').innerHTML = grille(D.v, D.r); $('#compt
 actions.dispo = (el) => { const d = el.dataset.d, v = { '': 'oui', oui: 'peutetre', peutetre: '' }[D.v[d] || '']; if (v) D.v[d] = v; else delete D.v[d]; redessiner(d); };
 actions.dispoTout = (el) => { const j = +el.dataset.j; if (j < 0) for (const k of Object.keys(D.v)) delete D.v[k]; else datesPossibles(D.r.fin).filter((d) => jourDe(d).getDay() === j).forEach((d) => { D.v[d] = 'oui'; }); redessiner(); };
 
-export const suivant = (racine) => $$('[autofocus]', racine)[0]?.focus();
+// ---------- Ligne de réglage : un intitulé, une explication, une commande ----------
+export const ligneReglage = (titre, texte, commande) => `<li><div><b>${titre}</b><p>${texte}</p></div><div class="commande">${commande}</div></li>`;
+export const interrupteur = (nom, actif, attrs) => `<button class="inter" role="switch" aria-checked="${!!actif}" aria-label="${nom}" ${attrs}><i></i><span>${actif ? 'Activé' : 'Désactivé'}</span></button>`;
+

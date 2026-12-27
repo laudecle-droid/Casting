@@ -149,12 +149,12 @@ language sql immutable set search_path = '' as $$
   select exists (select 1 from jsonb_array_elements_text(case when jsonb_typeof(a) = 'array' then a else '[]' end) x where b ? x)
 $$;
 
--- Rôle sans sa fiche réservée à la distribution
+-- Rôles publiés, sans leur fiche réservée à la distribution
 create or replace function prive.roles_publics() returns jsonb
 language sql stable security definer set search_path = '' as $$
-  select coalesce(jsonb_agg(c.data - 'fiche' - 'places' || jsonb_build_object('id', c.id)
+  select coalesce(jsonb_agg(c.data - 'fiche' - 'places' - 'alias' || jsonb_build_object('id', c.id)
     order by c.ordre, c.id), '[]')
-  from public.contenus c where c.type = 'role'
+  from public.contenus c where c.type = 'role' and coalesce(c.data->>'dispo', 'disponible') <> 'cache'
 $$;
 
 -- ---------- Fonctions appelées par le site ----------
@@ -196,7 +196,7 @@ begin
     select e.id from jsonb_array_elements_text(case when jsonb_typeof(p->'voeux') = 'array' then p->'voeux' else '[]' end)
       with ordinality e(id, n)
     where exists (select 1 from public.contenus c where c.id = e.id and c.type = 'role'
-      and coalesce(c.data->>'dispo', 'disponible') <> 'attribue')
+      and coalesce(c.data->>'dispo', 'disponible') not in ('attribue', 'cache'))
     order by e.n limit coalesce((r->>'maxVoeux')::int, 3)) t;
   if jsonb_array_length(v) = 0 then raise exception 'role'; end if;
   d := prive.trier_dispos(p->'dispos');
