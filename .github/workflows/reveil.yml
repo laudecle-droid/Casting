@@ -1,0 +1,18 @@
+# Une base Supabase gratuite se met en pause après une semaine sans activité.
+# Cette tâche lui envoie une petite requête chaque jour. Elle ne fait rien
+# tant que config.js est vide.
+name: Garder la base éveillée
+on:
+  schedule: [{ cron: '17 5 * * *' }]
+  workflow_dispatch:
+permissions: { contents: read }
+jobs:
+  reveil:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          url=$(sed -n "s/^ *url: '\([^']*\)'.*/\1/p" config.js); cle=$(sed -n "s/^ *cle: '\([^']*\)'.*/\1/p" config.js)
+          [ -z "$url" ] && { echo "Site pas encore relié à une base."; exit 0; }
+          code=$(curl -s -o /dev/null -w '%{http_code}' "$url/rest/v1/rpc/accueil" -H "apikey: $cle" -H 'Content-Type: application/json' -d '{"p_acces":"reveil"}')
+          echo "Réponse : $code"; [ "$code" = 400 ] || [ "$code" = 200 ]
