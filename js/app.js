@@ -60,9 +60,9 @@ function prevenir() {
 // ---------- Navigation ----------
 const ongletsDispo = () => {
   if (!S.pub && !S.moi) return [];
-  const m = S.moi, r = [['accueil', 'Accueil', I.accueil]];
+  const m = S.moi, r = [['accueil', m ? 'Mon espace' : 'Accueil', m ? I.moi : I.accueil]];
   if (m?.membre) r.push(['role', m.technique ? 'Mon poste' : 'Mon rôle', I.roles], ['calendrier', 'Calendrier', I.calendrier], ...(m.technique ? [['technique', 'Technique', I.technique]] : []), ['scenario', 'Scénario', I.scenario]);
-  else r.push(...(m ? [['candidature', 'Candidature', I.moi]] : []), ['calendrier', 'Calendrier', I.calendrier]);
+  else r.push(...(m ? [['candidature', 'Candidature', I.scenario]] : []), ['calendrier', 'Calendrier', I.calendrier]);
   if (m) r.push(['messages', 'Messages', I.messages]);
   return r;
 };
@@ -146,7 +146,7 @@ ${l.map((d, i) => (d.src ? `<div class="image"><button data-a="agrandir" data-i=
     const r = reg(), b = boutonAccueil(), m = S.moi?.moi, j = S.moi?.membre && S.moi.jours.find((x) => x.date >= o.aujourdhui());
     return `<section class="bande affiche pile"><h1>${m ? 'Bonjour ' + esc(m.prenom) : esc(r.titre)}</h1>${!m && r.mention ? `<p class="fait">${esc(r.mention)}</p>` : ''}<p>${m ? { 2: 'Ta candidature est enregistrée. La réponse te sera envoyée ici, après l’audition.', '-1': 'Le réalisateur a répondu à ta candidature.', 3: 'Ta candidature est retenue. Il te reste à signer les règles de l’équipe.', 4: j ? `Prochain tournage : ${o.dLong(j.date).toLowerCase()}${j.debut ? ' à ' + j.debut : ''}.` : 'Tu fais partie de l’équipe. Les dates de tournage seront bientôt fixées.' }[etat()] : esc(r.accroche)}</p>
 <div class="rang">${b ? `<button class="bouton fort grand" data-a="aller" data-v="${b[0]}">${b[1]}</button>` : '<p><b>Les candidatures ne sont pas encore ouvertes.</b></p>'}<button class="bouton grand" data-a="aller" data-v="presentation">Voir la présentation</button></div>${m ? '' : '<button class="lien" data-a="retrouver">J’ai déjà déposé une candidature</button>'}</section>
-<section class="bande plan"><h2>Comment participer</h2>${etapes()}</section>
+${m ? resumeEspace() : ''}<section class="bande plan"><h2>${m ? 'Mon parcours' : 'Comment participer'}</h2>${etapes()}</section>
 <section class="bande"><div class="grille2"><div><h2>Un engagement réel</h2><p>Chaque absence bloque le tournage de toute l’équipe. Ne dépose une candidature que si tu peux aller au bout du projet.</p><button class="lien" data-a="aller" data-v="infos">Lire les règles de l’équipe</button></div><div><h2>Tes informations</h2><p>${infosCourtes(r)}</p></div></div></section>`;
   },
   postuler() {
@@ -213,6 +213,15 @@ ${a.length ? `<h2>Prochains jours</h2><ul class="liste">${a.map(ligne).join('')}
 <h2>Le site</h2><ul class="reglages">${S.acces ? L('Partager le site', 'QR code et lien à transmettre à un camarade.', bt('ouvrirPartage', 'Partager')) : ''}${install ? '' : L('Ajouter à l’écran d’accueil', 'Le site s’ouvre alors comme une application.', bt('installer', invite ? 'Installer' : 'Voir comment'))}${S.pub ? L('Présentation du projet', 'Revoir les pages affichées à l’arrivée.', bt('aller', 'Revoir', 'data-v="presentation"')) : ''}${L('Règles de l’équipe', 'Les engagements demandés à chaque participant.', bt('aller', 'Lire', 'data-v="infos"'))}${L('Espace réalisateur', 'Accès protégé par un mot de passe.', bt('admin', 'Ouvrir'))}</ul></section>`;
   },
 };
+
+// L'espace personnel : l'essentiel de chaque page, avec un lien pour l'ouvrir
+function resumeEspace() {
+  const m = S.moi, n = nonLus(), t = o.aujourdhui(), L = (titre, texte, v, bouton = 'Ouvrir') => ligneReglage(titre, texte, `<button class="bouton petit" data-a="aller" data-v="${v}">${bouton}</button>`);
+  const dispo = o.nbOui(m.moi.dispos), dates = `${dispo} date${dispo > 1 ? 's' : ''} disponible${dispo > 1 ? 's' : ''}`, msg = L('Messages', n ? `${n} message${n > 1 ? 's' : ''} non lu${n > 1 ? 's' : ''}.` : 'Aucun nouveau message.', 'messages');
+  if (!m.membre) return `<section class="bande"><ul class="reglages">${L('Ma candidature', `${o.STATUTS[m.moi.statut]} : ${m.moi.voeux.map((x) => esc(nomRole(x))).join(', ')}.`, 'candidature')}${L('Mes disponibilités', dates + '.', 'calendrier')}${msg}</ul></section>`;
+  const j = m.jours.filter((x) => x.date >= t), attente = j.filter((x) => !m.moi.presences[x.id]).length, mat = m.materiel.filter((x) => x.par === 'role' && (x.roles || []).some((r) => m.moi.roles.includes(r)));
+  return `<section class="bande"><ul class="reglages">${L(m.technique ? 'Mon poste' : 'Mon rôle', `${m.mesRoles.map((r) => esc(r.nom)).join(', ') || 'À préciser'}${m.scenes.length ? `, ${m.scenes.length} scène${m.scenes.length > 1 ? 's' : ''}` : ''}.`, 'role')}${L('Mes jours de tournage', j.length ? `${j.map((x) => o.dJM(x.date)).join(', ')}${attente ? `, dont ${attente} à confirmer` : ''}` : 'Aucune date fixée.', 'calendrier')}${m.technique ? L('À préparer', 'Costumes, accessoires et matériel, jour par jour.', 'technique') : L('À apporter', mat.length ? mat.map((x) => esc(x.nom)).join(', ') + '.' : 'Rien à prévoir pour l’instant.', 'role')}${L('Scénario', m.scenarioPret ? 'Le texte complet ou tes scènes seulement.' : 'Pas encore publié.', 'scenario', 'Lire')}${msg}</ul></section>`;
+}
 
 const ferme = () => `<section class="bande pile"><h1>Candidatures fermées</h1><p>Les candidatures ne sont pas ouvertes actuellement.</p><button class="bouton" data-a="retrouver">J’ai déjà déposé une candidature</button></section>`;
 
